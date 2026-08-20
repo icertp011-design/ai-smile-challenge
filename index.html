@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <title>AI Smile Challenge</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .mirror { transform: scaleX(-1); }
+    canvas { position: absolute; top: 0; left: 0; }
+    .stamp {
+      transform: rotate(-12deg) scale(0);
+      transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    .stamp.active { transform: rotate(-12deg) scale(1); }
+  </style>
+</head>
+<body class="bg-slate-900 text-white min-h-screen flex flex-col items-center justify-center p-4">
+
+  <div class="text-center mb-6">
+    <h1 class="text-4xl font-extrabold text-yellow-400 mb-2">1. AI Smile Challenge</h1>
+    <p class="text-xl text-slate-200">2. ยืนตรงจุด มองกล้อง แล้วยิ้มให้ขึ้น HAPPY รับตราปั๊มเลยครับ!</p>
+  </div>
+
+  <div class="relative w-[640px] h-[480px] bg-black rounded-2xl overflow-hidden shadow-2xl border-4 border-slate-700 flex items-center justify-center">
+    <video id="webcam" autoplay playsinline muted width="640" height="480" class="absolute inset-0 object-cover mirror"></video>
+    
+    <div id="loadingText" class="text-yellow-400 text-xl font-bold z-10 text-center px-4">กำลังโหลดระบบ AI...</div>
+    
+    <button id="startBtn" onclick="enableCamera()" class="hidden z-20 bg-yellow-400 hover:bg-yellow-500 text-slate-900 font-bold px-8 py-4 rounded-xl shadow-lg transition transform hover:scale-105 text-lg">
+      📷 คลิกตรงนี้เพื่อเปิดกล้อง
+    </button>
+
+    <div id="stampBadge" class="stamp absolute z-30 bg-red-600 border-4 border-white text-white px-8 py-4 rounded-2xl text-5xl font-black shadow-2xl uppercase tracking-widest pointer-events-none">
+      PASSED!
+    </div>
+  </div>
+
+  <div class="mt-6 text-center">
+    <div class="text-sm text-slate-400 uppercase tracking-wide">อารมณ์ที่ตรวจพบ</div>
+    <div id="emotionLabel" class="text-3xl font-bold text-white mt-1">-</div>
+  </div>
+
+  <script>
+    const video = document.getElementById('webcam');
+    const loadingText = document.getElementById('loadingText');
+    const startBtn = document.getElementById('startBtn');
+    const emotionLabel = document.getElementById('emotionLabel');
+    const stampBadge = document.getElementById('stampBadge');
+    let isCompleted = false;
+
+    // โหลด AI Model
+    Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model'),
+      faceapi.nets.faceExpressionNet.loadFromUri('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model')
+    ]).then(() => {
+      loadingText.innerText = "ระบบ AI พร้อมแล้ว";
+      startBtn.classList.remove('hidden');
+    }).catch(err => {
+      loadingText.innerText = "❌ โหลด AI ไม่สำเร็จ กรุณาเช็กเน็ต";
+    });
+
+    async function enableCamera() {
+      loadingText.classList.remove('hidden');
+      loadingText.innerText = "กำลังขอสิทธิ์เปิดกล้อง...";
+      startBtn.classList.add('hidden');
+
+      // กำหนดค่าการดึงกล้องแบบรองรับ Browser คอมพิวเตอร์
+      const constraints = {
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: "user"
+        },
+        audio: false
+      };
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = stream;
+        await video.play();
+        loadingText.classList.add('hidden');
+      } catch (err) {
+        console.error(err);
+        loadingText.innerText = "❌ ไม่สามารถเข้าถึงกล้องได้";
+        startBtn.classList.remove('hidden');
+        alert("วิธีแก้: กดไอคอน รูปแม่กุญแจ 🔒 ที่แถบพิมพ์ URL ด้านบนสุด เปลี่ยน Camera ให้เป็น Allow แล้วรีเฟรชหน้าเว็บครับ");
+      }
+    }
+
+    video.addEventListener('play', () => {
+      const canvas = faceapi.createCanvasFromMedia(video);
+      canvas.classList.add('mirror');
+      video.parentElement.append(canvas);
+      
+      const displaySize = { width: 640, height: 480 };
+      faceapi.matchDimensions(canvas, displaySize);
+
+      setInterval(async () => {
+        if (isCompleted) return;
+
+        const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+          .withFaceExpressions();
+
+        const resizedDetections = faceapi.resizeResults(detections, displaySize);
+        canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+        faceapi.draw.drawDetections(canvas, resizedDetections);
+
+        if (detections && detections.length > 0) {
+          const expressions = detections[0].expressions;
+          const primaryEmotion = Object.keys(expressions).reduce((a, b) => expressions[a] > expressions[b] ? a : b);
+
+          let statusText = "";
+          let colorClass = "text-white";
+
+          switch(primaryEmotion) {
+            case 'happy':
+              statusText = "HAPPY (มีความสุข) 😊";
+              colorClass = "text-green-400";
+              triggerSuccess();
+              break;
+            case 'neutral':
+              statusText = "NEUTRAL (ปกติ) 😐";
+              colorClass = "text-gray-300";
+              break;
+            case 'sad':
+              statusText = "SAD (เสียใจ) 😢";
+              colorClass = "text-blue-400";
+              break;
+            case 'angry':
+              statusText = "ANGRY (โกรธ) 😡";
+              colorClass = "text-red-400";
+              break;
+            default:
+              statusText = primaryEmotion.toUpperCase();
+          }
+
+          emotionLabel.className = `text-3xl font-bold mt-1 ${colorClass}`;
+          emotionLabel.innerText = statusText;
+        } else {
+          emotionLabel.innerText = "มองกล้องและยิ้มให้ขึ้น HAPPY";
+          emotionLabel.className = "text-2xl font-bold text-slate-500 mt-1";
+        }
+      }, 200);
+    });
+
+    function triggerSuccess() {
+      isCompleted = true;
+      stampBadge.classList.add('active');
+      if (typeof google !== 'undefined' && google.script) {
+        google.script.run.logSuccess({ status: 'PASSED', emotion: 'HAPPY' });
+      }
+    }
+  </script>
+</body>
+</html>
